@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:rive/rive.dart';
 import '../enums/enums.dart';
 import '../services/services.dart';
@@ -102,7 +102,7 @@ class _RateUsCustomDialogState extends State<RateUsCustomDialog>
 
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.25),
+              color: Colors.black.withValues(alpha: 0.25),
               blurRadius: 40,
               offset: const Offset(0, 18),
             ),
@@ -251,8 +251,8 @@ class _FeedbackSection extends StatelessWidget {
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           color: isGood
-              ? const Color(0xFF4CAF50).withOpacity(0.12)
-              : const Color(0xFFFF9800).withOpacity(0.12),
+              ? const Color(0xFF4CAF50).withValues(alpha: 0.12)
+              : const Color(0xFFFF9800).withValues(alpha: 0.12),
           borderRadius: BorderRadius.circular(16),
         ),
         child: Text(

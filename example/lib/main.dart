@@ -1,6 +1,5 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_auto_review/flutter_auto_review.dart';
-import 'package:rive/rive.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'app_logger.dart';
 

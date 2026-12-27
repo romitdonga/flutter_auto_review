@@ -2,18 +2,19 @@ name: flutter_auto_review_example
 description: "Example app for the flutter_auto_review package"
 publish_to: 'none'
 
-version: 1.0.0+1
+version: 3.0.0+2
 
 environment:
-  sdk: '>=3.10.0 <4.0.0'
+  sdk: ^3.14.0
+  flutter: '>=3.50.0'
 
 dependencies:
   flutter:
     sdk: flutter
   flutter_auto_review:
-    path: ../ 
-  cupertino_icons: ^1.0.8
-  rive: ^0.14.0-dev.8
+    path: ../
+  cupertino_icons: ^2.0.0
+  material_ui: ^1.14.0
 
 
 dev_dependencies:
@@ -22,4 +23,4 @@ dev_dependencies:
   flutter_lints: ^6.0.0
 
 flutter:
-  uses-material-design: true 
+  uses-material-design: true

@@ -1,277 +1,114 @@
-name: 🚀 Flutter APK Build Pipeline
+name: Validate and release
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [main, develop]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   pull_request:
-    branches: [ main ]
   workflow_dispatch:
-    inputs:
-      build_type:
-        description: 'Build Type'
-        required: true
-        default: 'all'
-        type: choice
-        options:
-          - all
-          - debug
-          - release
-          - bundle
 
-# Cancel in-progress runs for the same workflow
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+permissions:
+  contents: read
 
 env:
-  JAVA_VERSION: '17'
-  FLUTTER_VERSION: '3.38.1'  # Match your local version
+  FLUTTER_VERSION: '3.50.4'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
-  # ==================== JOB 1: Setup & Validation ====================
-  setup:
-    name: 📦 Setup & Validation
+  validate:
     runs-on: ubuntu-latest
-    outputs:
-      flutter-version: ${{ steps.flutter-version.outputs.version }}
-      cache-key: ${{ steps.cache-key.outputs.key }}
-    
     steps:
-      - name: 📥 Checkout Repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 0
-      
-      - name: 🔍 Detect Flutter Version
-        id: flutter-version
+          persist-credentials: false
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: zulu
+          java-version: '17'
+          cache: gradle
+      - uses: subosito/flutter-action@v2.24.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+
+      - name: Verify release version
+        if: github.ref_type == 'tag'
         run: |
-          # Use environment variable or default
-          echo "version=${{ env.FLUTTER_VERSION }}" >> $GITHUB_OUTPUT
-      
-      - name: 🔑 Generate Cache Key
-        id: cache-key
-        run: |
-          PUBSPEC_HASH=$(sha256sum example/pubspec.lock | awk '{print $1}')
-          echo "key=flutter-${{ runner.os }}-${{ env.FLUTTER_VERSION }}-${PUBSPEC_HASH:0:8}" >> $GITHUB_OUTPUT
-      
-      - name: ✅ Validate pubspec.yaml
-        run: |
-          cd example
-          if ! grep -q "name:" pubspec.yaml; then
-            echo "❌ Invalid pubspec.yaml"
+          version=$(sed -n 's/^version: *//p' pubspec.yaml)
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package version $version"
             exit 1
           fi
-          echo "✅ pubspec.yaml is valid"
-      
-      - name: 📊 Print Configuration
-        run: |
-          echo "🔹 Flutter Version: ${{ env.FLUTTER_VERSION }}"
-          echo "🔹 Cache Key: ${{ steps.cache-key.outputs.key }}"
-          echo "🔹 Example Path: example/"
 
+      - name: Get dependencies
+        run: |
+          flutter pub get --enforce-lockfile
+          cd example
+          flutter pub get --enforce-lockfile
 
-  # ==================== JOB 2: Build Debug APK ====================
-  build-debug:
-    name: 🛠️ Build Debug APK
-    runs-on: ubuntu-latest
-    needs: setup
-    if: |
-      github.event_name != 'workflow_dispatch' || 
-      github.event.inputs.build_type == 'all' || 
-      github.event.inputs.build_type == 'debug'
-    
-    steps:
-      - name: 📥 Checkout Repository
-        uses: actions/checkout@v4
-      
-      - name: ☕ Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'zulu'
-          java-version: ${{ env.JAVA_VERSION }}
-          cache: 'gradle'
-      
-      - name: 🐦 Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ needs.setup.outputs.flutter-version }}
-          channel: 'stable'
-          cache: true
-          cache-key: ${{ needs.setup.outputs.cache-key }}
-          cache-path: ${{ runner.tool_cache }}/flutter
-      
-      - name: 📦 Get Dependencies (Root Package)
-        run: |
-          flutter pub get
-          flutter --version
-      
-      - name: 📦 Get Dependencies (Example)
+      - name: Analyze package
+        run: flutter analyze --no-pub
+
+      - name: Analyze example
         working-directory: example
+        run: flutter analyze --no-pub
+
+      - name: Run Dart tests
         run: |
-          flutter pub get
-          flutter pub upgrade
-      
-      - name: 🔨 Build Debug APK
+          shopt -s globstar nullglob
+          package_tests=(test/**/*_test.dart)
+          example_tests=(example/test/**/*_test.dart)
+          if (( ${#package_tests[@]} )); then
+            flutter test --no-pub
+          fi
+          if (( ${#example_tests[@]} )); then
+            cd example
+            flutter test --no-pub
+          fi
+
+      - name: Build example APK
         working-directory: example
-        run: |
-          flutter build apk --debug \
-            --target-platform android-arm64 \
-            --verbose
-      
-      - name: 📊 APK Info
-        working-directory: example
-        run: |
-          ls -lh build/app/outputs/flutter-apk/
-          FILE_SIZE=$(du -h build/app/outputs/flutter-apk/app-debug.apk | cut -f1)
-          echo "📦 Debug APK Size: $FILE_SIZE"
-          echo "DEBUG_APK_SIZE=$FILE_SIZE" >> $GITHUB_ENV
-      
-      - name: 📤 Upload Debug APK
-        uses: actions/upload-artifact@v4
+        run: flutter build apk --no-pub --debug --target-platform android-arm64
+
+      - uses: actions/upload-artifact@v7.0.2
         with:
-          name: debug-apk-${{ github.sha }}
+          name: example-debug-apk
           path: example/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
           retention-days: 7
           compression-level: 0
 
-  # ==================== JOB 5: Analyze & Test ====================
-  analyze-test:
-    name: 🔍 Analyze & Test
-    runs-on: ubuntu-latest
-    needs: setup
-    
+  build-ios:
+    runs-on: macos-26
     steps:
-      - name: 📥 Checkout Repository
-        uses: actions/checkout@v4
-      
-      - name: 🐦 Setup Flutter
-        uses: subosito/flutter-action@v2
+      - uses: actions/checkout@v7.0.1
         with:
-          flutter-version: ${{ needs.setup.outputs.flutter-version }}
-          channel: 'stable'
-          cache: true
-          cache-key: ${{ needs.setup.outputs.cache-key }}
-      
-      - name: 📦 Get Dependencies
-        run: |
-          flutter pub get
-          cd example && flutter pub get
-      
-      - name: 🔍 Analyze Package
-        run: |
-          flutter analyze --no-fatal-infos
-      
-      - name: 🔍 Analyze Example
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2.24.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - name: Build example for iOS Simulator
         working-directory: example
         run: |
-          flutter analyze --no-fatal-infos
-      
-      - name: 🧪 Run Tests (if any)
-        run: |
-          if [ -d "test" ]; then
-            flutter test --coverage
-          else
-            echo "⚠️ No tests found"
-          fi
+          flutter pub get --enforce-lockfile
+          flutter build ios --no-pub --debug --simulator --no-codesign
 
-
-  # ==================== JOB 6: Create Release ====================
-  create-release:
-    name: 🎉 Create GitHub Release
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [validate, build-ios]
     runs-on: ubuntu-latest
-    needs: [build-debug]
-    if: |
-      github.event_name == 'push' && 
-      github.ref == 'refs/heads/main' &&
-      (github.event_name != 'workflow_dispatch' || github.event.inputs.build_type == 'all')
     permissions:
       contents: write
-    
     steps:
-      - name: 📥 Checkout Repository
-        uses: actions/checkout@v4
-      
-      - name: 📦 Get Version from pubspec.yaml
-        id: version
-        working-directory: example
-        run: |
-          VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: //')
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "📌 Version: $VERSION"
-      
-      - name: 📥 Download All Artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
-          path: artifacts
-      
-      - name: 📊 List Artifacts
-        run: |
-          echo "📦 Downloaded Artifacts:"
-          find artifacts -type f -name "*.apk" -o -name "*.aab"
-      
-      - name: 🏷️ Create Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.version.outputs.version }}-build-${{ github.run_number }}
-          name: Release v${{ steps.version.outputs.version }} (Build ${{ github.run_number }})
-          body: |
-            ## 🚀 Flutter Auto Review - Build ${{ github.run_number }}
-            
-            **Version:** ${{ steps.version.outputs.version }}
-            **Commit:** ${{ github.sha }}
-            **Branch:** ${{ github.ref_name }}
-            **Build Date:** ${{ github.event.head_commit.timestamp }}
-            
-            ### 📦 Downloads:
-            - **Debug APK**: For testing and debugging
-            - **Release APKs**: Optimized builds (ARM64, ARMv7, x86_64)
-            - **App Bundle (AAB)**: For Google Play Store upload
-            
-            ### 🔧 Changes:
-            ${{ github.event.head_commit.message }}
-            
-            ### 📝 Installation:
-            1. Download the appropriate APK for your device
-            2. Enable "Install from Unknown Sources" in Android settings
-            3. Install the APK
-            
-            ### ⚠️ Note:
-            - Debug APK is larger and includes debugging symbols
-            - Use ARM64 APK for modern devices (2016+)
-            - Use App Bundle for Play Store submission
-          draft: false
-          prerelease: false
-          files: |
-            artifacts/debug-apk-${{ github.sha }}/app-debug.apk
-            artifacts/release-apks-${{ github.sha }}/app-*-release.apk
-            artifacts/app-bundle-${{ github.sha }}/app-release.aab
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-
-  # ==================== JOB 7: Build Summary ====================
-  build-summary:
-    name: 📊 Build Summary
-    runs-on: ubuntu-latest
-    needs: [build-debug, analyze-test]
-    if: always()
-    
-    steps:
-      - name: 📊 Generate Summary
-        run: |
-          echo "# 🎉 Build Pipeline Summary" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "## 📋 Job Status" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Job | Status |" >> $GITHUB_STEP_SUMMARY
-          echo "|-----|--------|" >> $GITHUB_STEP_SUMMARY
-          echo "| Debug APK | ${{ needs.build-debug.result == 'success' && '✅ Success' || needs.build-debug.result == 'skipped' && '⏭️ Skipped' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Analyze & Test | ${{ needs.analyze-test.result == 'success' && '✅ Success' || needs.analyze-test.result == 'skipped' && '⏭️ Skipped' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "## 📦 Artifacts" >> $GITHUB_STEP_SUMMARY
-          echo "- Debug APK: \`debug-apk-${{ github.sha }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "- Release APKs: \`release-apks-${{ github.sha }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "- App Bundle: \`app-bundle-${{ github.sha }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "## 🔗 Quick Links" >> $GITHUB_STEP_SUMMARY
-          echo "- [View Artifacts](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})" >> $GITHUB_STEP_SUMMARY
-          echo "- [Commit Details](${{ github.event.head_commit.url }})" >> $GITHUB_STEP_SUMMARY
+          name: example-debug-apk
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" app-debug.apk --verify-tag --generate-notes

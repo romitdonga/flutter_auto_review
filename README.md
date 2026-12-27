@@ -1,6 +1,6 @@
 # 🌟 Flutter Auto Review - Reformed Edition
 
-**Version 2.0.0** - Complete architectural rewrite following Clean Architecture + SOLID principles
+**Version 3.0.0** requires Flutter 3.50 and Dart 3.14 or later. Android builds require Java 17, Android Gradle Plugin 9.1.1, Gradle 9.3.1, and Kotlin 2.4.10 or later. The iOS deployment target is iOS 15 or later.
 
 ## 📦 Package Structure
 
@@ -43,14 +43,13 @@ Add to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  flutter_auto_review: ^2.0.0
-  
-  # Required dependencies (already included):
-  # - shared_preferences: ^2.2.0
-  # - in_app_review: ^2.0.8
-  # - url_launcher: ^6.2.0
-  # - package_info_plus: ^5.0.0
+  flutter_auto_review:
+    git:
+      url: https://github.com/romitdonga/flutter_auto_review.git
+      ref: v3.0.0
 ```
+
+The review dialog uses Flutter’s standalone `material_ui` package. Migrate your app’s `MaterialApp` and Material localization setup before upgrading. See [Flutter’s Material migration guide](https://docs.flutter.dev/release/breaking-changes/material-ui-and-cupertino-ui#using-migrated-dependencies-in-an-unmigrated-app).
 
 ## 📖 Quick Start
 
